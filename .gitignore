@@ -20,3 +20,16 @@ xrun.key
 xrun.log
 .symbolnamelist
 .symbolportinfomap
+
+# Genus (se usado à mão): logs e histórico de comandos (o Genus numera os
+# antigos: genus.log1, genus.cmd1...), fv/ com os arquivos de mapeamento para
+# o Conformal LEC e o timestamp de sessão .rs_<usuário>.tstamp
+genus.cmd*
+genus.log*
+genus_*.cmd*
+genus_*.log*
+fv/
+.rs_*.tstamp
+
+# JasperGold (se usado à mão): script de sessão e diretório de projeto
+jgproject/
