@@ -16,3 +16,13 @@ OSS_CAD_SUITE_SHA256=8b9975b9a7b4336ab4fce180328ecc38313aa8c96fedb8d399edbbf7984
 # liblz4.a local em .tools/lz4-<versão>/.
 LZ4_VERSION=1.10.0
 LZ4_SHA256=537512904744b35e232912055ccf8ec66d768639ff3abe5788d90d792ec5f48b
+
+# ossschem (https://github.com/markusdd/ossschem): esquemático interativo do RTL
+# para o `make schematic` e o `make debug`. O tarball linux-x64 traz o próprio
+# Node, então o host não precisa de nada além do que já precisa. Ele lê a saída
+# `--json-only` do Verilator da OSS CAD Suite acima, cujo formato muda entre
+# versões: ao trocar uma das duas, confira o `make schematic` de novo.
+# Para atualizar: troque a versão, baixe o ossschem-<versão>-linux-x64.tar.gz
+# do release, rode `sha256sum` nele e escreva o resultado abaixo.
+OSSSCHEM_VERSION=0.9.0
+OSSSCHEM_SHA256=73fa869ad796d0d444405e3f7cabe0629d0fcc5230511a1a4044b0c718101f25

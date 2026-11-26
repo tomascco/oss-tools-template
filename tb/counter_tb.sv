@@ -12,9 +12,9 @@
 //      interessantes foram exercitadas, e o resultado é impresso no fim.
 //
 // Como rodar:
-//   make test counter            (semente 1)
-//   SEED=7 make test counter     (outra semente)
-//   make waves counter           (escreve build/counter.fst)
+//   make test counter            (seed sorteada, impressa na saída)
+//   SEED=7 make test counter     (seed fixa, para reproduzir uma falha)
+//   make waves counter           (escreve build/counter-waves/counter.fst)
 //
 // Convenção de tempo: as entradas mudam 1 unidade de tempo depois da borda de
 // subida do clock e são amostradas pelo DUT na borda seguinte. Assim nunca há
@@ -49,16 +49,6 @@ module counter_tb;
         .en (en),
         .q  (q)
     );
-
-    // Ondas: só são escritas quando o simulador recebe +dumpfile=<arquivo>
-    // (o `make waves counter` faz isso).
-    initial begin
-        string dump_file;
-        if ($value$plusargs("dumpfile=%s", dump_file) != 0) begin
-            $dumpfile(dump_file);
-            $dumpvars(0, counter_tb);
-        end
-    end
 
     // -----------------------------------------------------------------------
     // Parte 3 (declarada aqui porque step() faz a amostragem): cobertura
@@ -192,13 +182,6 @@ module counter_tb;
     // -----------------------------------------------------------------------
 
     initial begin
-        int seed;
-
-        // A semente vem de +verilator+seed+N (o Makefile passa o SEED).
-        // Imprimir a semente permite reproduzir uma falha exatamente.
-        if ($value$plusargs("verilator+seed+%d", seed) == 0) seed = 0;
-        $display("semente: %0d", seed);
-
         cg  = new();
         rst = 1'b1;
         en  = 1'b0;

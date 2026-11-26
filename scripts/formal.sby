@@ -1,0 +1,27 @@
+# Modelo do arquivo .sby (SymbiYosys) que o `make formal <módulo>` gera em
+# build/<módulo>-formal/<módulo>.sby, trocando os @NOMES@ pelos valores.
+#
+# Duas tarefas, cada uma com a própria pasta em build/<módulo>-formal/:
+#   prove  k-indução: confere as assertions a partir do reset por DEPTH ciclos
+#          (caso base) e depois tenta provar que valem para sempre (indução).
+#   cover  procura, em até DEPTH ciclos, uma sequência que alcance cada cover.
+
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+cover: mode cover
+depth @DEPTH@
+
+[engines]
+smtbmc bitwuzla
+
+# -DSYNTHESIS tira as assertions de simulação que ficam no RTL dentro de
+# `ifndef SYNTHESIS (escritas para o Verilator, com SVA que o read_slang não
+# aceita). As propriedades formais vêm só do formal/<módulo>_formal.sv.
+[script]
+@SLANG_PLUGIN@
+read_slang -DSYNTHESIS -DFORMAL @INCLUDES@ --top @TOP@ @SOURCES@
+prep -top @TOP@

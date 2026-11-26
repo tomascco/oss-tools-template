@@ -29,6 +29,12 @@ sem ativar ambiente nenhum: o próprio Makefile põe `.tools/oss-cad-suite-<data
 `PATH`. A suíte também traz o GTKWave e o Surfer, então não é preciso instalar nada à
 parte para ver ondas.
 
+O `make tools` também instala o [ossschem](https://github.com/markusdd/ossschem), usado
+pelo `make schematic` e pelo `make debug`, em `.tools/ossschem-<versão>/`, com a versão e
+o SHA-256 do `tools.lock`. O release linux-x64 traz o próprio Node, então o host não
+precisa de nada a mais. Sem acesso ao GitHub, use
+`OSSSCHEM_TGZ=/caminho/ossschem-<versão>-linux-x64.tar.gz make tools`.
+
 - Rodar o `make tools` de novo não baixa nada.
 - A instalação é atômica. Se for interrompida (Ctrl+C), nada fica pela metade; basta rodar
   de novo.
@@ -56,6 +62,55 @@ Ele nunca cai para `read_verilog -sv`. Para fixar outra versão, veja
 
 A versão antiga continua em `.tools/`, porque outro branch pode estar fixado nela. Para
 apagá-la, rode `make tools-prune`.
+
+Para o ossschem é igual: troque `OSSSCHEM_VERSION` e `OSSSCHEM_SHA256` (do
+`ossschem-<versão>-linux-x64.tar.gz` do [release](https://github.com/markusdd/ossschem/releases))
+e rode `make tools`. O ossschem lê a saída `--json-only` do Verilator, cujo formato muda
+entre versões, então ao trocar o Verilator ou o ossschem confira se o `make schematic`
+continua funcionando. Fixado hoje: **0.9.0**, testado pelo autor com o Verilator 5.046 e
+5.050; aqui gera os esquemáticos com o 5.053 sem erro.
+
+## Esquemático
+
+`make schematic <módulo>` roda o ossschem sobre o RTL (com `-DSYNTHESIS`, como o lint e a
+síntese) e escreve uma página HTML interativa em `build/<módulo>-schematic/index.html`, que
+abre no navegador padrão (`xdg-open`) ou no da variável `BROWSER`. É o esquemático do RTL
+como foi escrito (processos, instâncias, expressões), não o netlist do Yosys. Na página:
+duplo clique (ou `E`) expande uma instância, `F`/`B` seguem um sinal para a frente ou para
+trás, `H` mostra os atalhos.
+
+Sem nome, `make schematic` gera o de todos os módulos e não abre nada. `VIEWER=` também
+impede de abrir.
+
+No VS Code, a extensão do ossschem (o `.vsix` do mesmo
+[release](https://github.com/markusdd/ossschem/releases)) junto com a
+[vaporview](https://marketplace.visualstudio.com/items?itemName=lramseyer.vaporview) liga o
+esquemático às ondas: um sinal selecionado no esquemático vai para a onda, e vice-versa. A
+extensão não é instalada pelo `make tools`.
+
+## make debug
+
+O `make debug <módulo>` junta tudo o que se quer de um módulo numa chamada só:
+
+1. `lint`, `synth` e `schematic` do módulo de `rtl/` com o mesmo nome (se existir);
+2. **um** build do testbench com trace FST e cobertura (`--coverage-user`), rodado **uma**
+   vez.
+
+Tudo fica em `build/<módulo>-debug/`: as ondas (`<módulo>.fst`), a cobertura
+(`coverage.dat`) e o relatório (`report.txt`). Na tela aparecem o total de cobertura do
+testbench e o de cada covergroup. Com o nome na linha de comando, o Surfer e o esquemático
+abrem no fim. Sem nome, roda o de todos os testbenches e não abre nada.
+
+**Quando o teste falha** (num `$fatal` ou num `assert`), o `make debug` não para: as ondas
+até o ponto da falha ficam no FST, o Surfer abre, e só então o make sai com erro, mostrando
+o comando que reproduz a rodada (`SEED=N make debug <módulo>`). Os outros alvos param na
+falha. O FST fica válido porque, no `$fatal`, o runtime do Verilator fecha o arquivo antes
+de terminar o processo.
+
+Trace e cobertura deixam a simulação mais lenta, e o FST de uma simulação longa pode ficar
+grande. Por isso o `make test` continua sem os dois, e os alvos `waves` e `coverage`
+continuam existindo para quando só um deles interessa. Como o `make debug`, o `make waves`
+abre as ondas até a falha quando o teste falha.
 
 ## Vivado
 
@@ -88,9 +143,10 @@ Verilator. O cache fica em `.tools/ccache` e é limitado a 1 GB. Sem o `ccache`,
 ## Completar com TAB
 
 `scripts/completion/` tem completação para bash e fish: `make <TAB>` lista os alvos,
-`make test <TAB>` os testbenches, `make lint <TAB>` os módulos do RTL e `make fpga <TAB>`
-os designs. Dentro de um clone do template os nomes vêm direto de `rtl/`, `tb/` e
-`fpga/`; em qualquer outro lugar o `make` mantém a completação de sempre. Nada é
+`make test <TAB>` (e `waves`, `coverage`, `debug`) os testbenches, `make lint <TAB>` (e
+`synth`, `schematic`) os módulos do RTL, `make fpga <TAB>` os designs e `make formal <TAB>`
+as provas formais. Dentro de um clone do template os nomes vêm direto de `rtl/`, `tb/`,
+`formal/` e `fpga/` (com as subpastas); em qualquer outro lugar o `make` mantém a completação de sempre. Nada é
 instalado: basta uma linha na configuração do seu shell.
 
 - **bash**, no `~/.bashrc` (depois de carregar o bash-completion):
@@ -105,11 +161,30 @@ instalado: basta uma linha na configuração do seu shell.
   set -p fish_complete_path /caminho/do/repositorio/scripts/completion
   ```
 
+Outros repositórios que embrulham a completação do `make` do mesmo jeito podem ficar ativos ao mesmo tempo: cada um só responde dentro do próprio clone
+(ele confere a primeira linha do `Makefile`) e repassa o resto à completação carregada
+antes dele, em qualquer ordem, no bash e no fish. No fish, isso vale enquanto todos os
+`make.fish` do `fish_complete_path` encadearem assim; um que não encadeie esconde os que
+vêm depois dele.
+
 ## Testbenches
 
 O `tb/counter_tb.sv` é o modelo para os outros. Tem testes dirigidos, um teste aleatório
 com uma classe `rand` e um modelo de referência, e um covergroup. As limitações do
 Verilator encontradas até agora estão [abaixo](#limitações-do-verilator).
+
+Código auxiliar de um testbench, como um modelo de referência escrito como classe, fica num
+`.svh` na mesma pasta e entra com `` `include ``:
+
+```systemverilog
+`include "cpu_model.svh"   // tb/cpu/cpu_model.svh
+
+module cpu_core_tb;
+```
+
+Só o `_tb.sv` é compilado, e a pasta dele vai para o `-I` do Verilator (que não procura
+includes na pasta de quem inclui). Assim, as classes de um projeto não aparecem nos
+testbenches de outro.
 
 ## Limitações do Verilator
 

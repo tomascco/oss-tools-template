@@ -10,6 +10,7 @@
 #               repositório, ignorado pelo git)
 #   CXX         compilador C++ usado pelo Verilator (padrão: g++)
 #   TGZ         caminho de um .tgz já baixado (instalação offline)
+#   OSSSCHEM_TGZ  o mesmo para o tarball do ossschem
 #
 # A instalação é atômica: tudo acontece num diretório temporário dentro de
 # TOOLS_ROOT, e só no fim ele é renomeado para oss-cad-suite-<data>. Se o
@@ -20,7 +21,9 @@
 #
 # Versões antigas não são apagadas aqui. Use `make tools-prune`.
 #
-# O Vivado (usado só pelo `make fpga`) não é instalado por este script.
+# Também instala o ossschem (versão no tools.lock) em
+# TOOLS_ROOT/ossschem-<versão>/. O Vivado (usado só pelo `make fpga`) não é
+# instalado por este script.
 
 set -euo pipefail
 
@@ -312,11 +315,63 @@ install_lz4() {
 }
 
 # ---------------------------------------------------------------------------
+# ossschem (esquemático do RTL, para o make schematic e o make debug)
+# ---------------------------------------------------------------------------
+
+# O release linux-x64 do ossschem é autocontido: o comando, o visualizador
+# (uma página HTML) e um Node próprio em runtime/. Instalamos em
+# .tools/ossschem-<versão>/, e o Makefile põe o bin/ dele no PATH. O
+# bin/ossschem acha o resto relativo a si mesmo, então nada fica fora do
+# repositório (nem link em ~/.local/bin).
+install_ossschem() {
+    local dir="$TOOLS_ROOT/ossschem-$OSSSCHEM_VERSION"
+    local name="ossschem-$OSSSCHEM_VERSION-linux-x64"
+    local url="https://github.com/markusdd/ossschem/releases/download/v$OSSSCHEM_VERSION/$name.tar.gz"
+    local tgz="${OSSSCHEM_TGZ:-}" tmp actual
+
+    if [ -x "$dir/bin/ossschem" ]; then
+        info "ossschem:  $OSSSCHEM_VERSION já instalado em $dir"
+        return
+    fi
+
+    # Mesmo esquema atômico da OSS CAD Suite. OSSSCHEM_TMP é global para o trap
+    # de EXIT vê-lo.
+    mkdir -p "$TOOLS_ROOT"
+    OSSSCHEM_TMP="$(mktemp -d "$TOOLS_ROOT/.ossschem-$OSSSCHEM_VERSION.tmp.XXXXXX")"
+    tmp="$OSSSCHEM_TMP"
+    trap 'rm -rf -- "$OSSSCHEM_TMP"' EXIT
+
+    if [ -n "$tgz" ]; then
+        [ -f "$tgz" ] || die "OSSSCHEM_TGZ=$tgz não existe."
+        info "ossschem:  usando o arquivo local $tgz"
+    else
+        tgz="$tmp/$name.tar.gz"
+        info "ossschem:  baixando $url"
+        download "$url" "$tgz" ||
+            die "falha ao baixar o ossschem. Sem acesso ao GitHub? Baixe em outra máquina e use OSSSCHEM_TGZ=/caminho/$name.tar.gz"
+    fi
+    actual="$(sha256sum "$tgz" | awk '{ print $1 }')"
+    [ "$actual" = "$OSSSCHEM_SHA256" ] ||
+        die "SHA-256 do ossschem não confere.
+  esperado (tools.lock): $OSSSCHEM_SHA256
+  obtido:                $actual"
+    tar -xzf "$tgz" -C "$tmp"
+
+    "$tmp/$name/bin/ossschem" --help >/dev/null 2>&1 ||
+        die "o ossschem extraído não roda ($tmp/$name/bin/ossschem --help)."
+    mv -T -- "$tmp/$name" "$dir"
+    rm -rf -- "$tmp"
+    trap - EXIT
+    info "ossschem:  $OSSSCHEM_VERSION instalado em $dir"
+}
+
+# ---------------------------------------------------------------------------
 # Programa principal
 # ---------------------------------------------------------------------------
 
 check_host
 install_lz4
+install_ossschem
 
 if [ -d "$FINAL_DIR" ]; then
     info "OSS CAD Suite $DATE já instalada em $FINAL_DIR"
