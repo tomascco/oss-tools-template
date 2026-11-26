@@ -106,6 +106,19 @@ set_property -dict {PACKAGE_PIN E17  IOSTANDARD LVCMOS33} [get_ports {ja[5]}]   
 set_property -dict {PACKAGE_PIN F18  IOSTANDARD LVCMOS33} [get_ports {ja[6]}]   ; # ja[9]
 set_property -dict {PACKAGE_PIN G18  IOSTANDARD LVCMOS33} [get_ports {ja[7]}]   ; # ja[10]
 
+# Os mesmos pinos do JA como portas escalares de uso geral: ioN é ja[N]. Uma
+# porta tem uma só direção, e o barramento ja inteiro também; com portas
+# separadas, cada pino pode ser entrada ou saída (ex.: input io1, output io0).
+# Um top usa ou ja[N] ou ioN, nunca os dois: são o mesmo pino físico.
+set_property -dict {PACKAGE_PIN C17  IOSTANDARD LVCMOS33} [get_ports {io0}]     ; # ja[1]
+set_property -dict {PACKAGE_PIN D18  IOSTANDARD LVCMOS33} [get_ports {io1}]     ; # ja[2]
+set_property -dict {PACKAGE_PIN E18  IOSTANDARD LVCMOS33} [get_ports {io2}]     ; # ja[3]
+set_property -dict {PACKAGE_PIN G17  IOSTANDARD LVCMOS33} [get_ports {io3}]     ; # ja[4]
+set_property -dict {PACKAGE_PIN D17  IOSTANDARD LVCMOS33} [get_ports {io4}]     ; # ja[7]
+set_property -dict {PACKAGE_PIN E17  IOSTANDARD LVCMOS33} [get_ports {io5}]     ; # ja[8]
+set_property -dict {PACKAGE_PIN F18  IOSTANDARD LVCMOS33} [get_ports {io6}]     ; # ja[9]
+set_property -dict {PACKAGE_PIN G18  IOSTANDARD LVCMOS33} [get_ports {io7}]     ; # ja[10]
+
 set_property -dict {PACKAGE_PIN D14  IOSTANDARD LVCMOS33} [get_ports {jb[0]}]   ; # jb[1]
 set_property -dict {PACKAGE_PIN F16  IOSTANDARD LVCMOS33} [get_ports {jb[1]}]   ; # jb[2]
 set_property -dict {PACKAGE_PIN G16  IOSTANDARD LVCMOS33} [get_ports {jb[2]}]   ; # jb[3]
