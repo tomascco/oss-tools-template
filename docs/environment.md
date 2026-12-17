@@ -112,6 +112,44 @@ grande. Por isso o `make test` continua sem os dois, e os alvos `waves` e `cover
 continuam existindo para quando só um deles interessa. Como o `make debug`, o `make waves`
 abre as ondas até a falha quando o teste falha.
 
+## Teste de mutação
+
+O `make coverage` diz o que o testbench exercitou; o `make mutation <módulo>` diz o que ele
+**verifica**. O [MCY](https://github.com/YosysHQ/mcy) cria cópias do RTL com um defeito
+pequeno cada (um bit invertido, uma constante no lugar de um sinal) e roda o testbench em
+cada uma. Um mutante que passa é um defeito que nenhum `assert` percebeu.
+
+Tudo fica em `build/<módulo>-mutation/`:
+
+- `uncovered.txt`: os que escaparam, com `arquivo:linha`. É a lista do que falta testar.
+- `equivalent.txt`: os que escaparam porque não mudam nenhuma saída em `DEPTH` ciclos
+  (padrão 20). Nenhum testbench os pegaria, então ficam fora da conta. Num design com
+  contadores longos, aumente o `DEPTH`: um defeito que só aparece depois disso seria tomado
+  por equivalente.
+- `tasks/<id>/`: o netlist e os logs de cada mutante.
+
+`MUTANTS=N` muda a quantidade (padrão 100), `SEED=N` repete a mesma rodada e
+`MUTATION_TIMEOUT=N` muda o limite, em segundos, de cada simulação e de cada prova (padrão
+60). O testbench precisa instanciar o módulo exatamente uma vez, logo abaixo dele. A nota
+não reprova o make.
+
+## Xcelium
+
+O `make xcelium <módulo>` roda o mesmo testbench no Xcelium, da Cadence, como segundo
+simulador. É opcional: o `make tools` não o instala, e o `make test` e o CI não o usam.
+
+- **Onde o Makefile procura:** no `PATH`. Para outro lugar:
+  `make xcelium <módulo> XRUN=/caminho/bin/xrun`.
+- **Só os arquivos do testbench:** o `slang` lista antes o que o testbench usa, porque o
+  Xcelium é mais rígido que o Verilator, e um erro num módulo de outro projeto reprovaria
+  este.
+- **Ondas:** com nome, grava `build/<módulo>-xcelium/<módulo>.vcd` e abre no Surfer. O VCD
+  só guarda bits, então o [scripts/vcd-enums.py](../scripts/vcd-enums.py) acrescenta os
+  nomes dos enums.
+- **Modelos em Verilog puro:** arquivos `.v` em `rtl/`, como os modelos de memória das
+  bibliotecas de ASIC, só entram aqui. O lint, os testes do Verilator e a síntese não os
+  leem.
+
 ## Vivado
 
 O `make fpga` é o único alvo que usa o Vivado, e só para place & route e bitstream. A
@@ -143,9 +181,9 @@ Verilator. O cache fica em `.tools/ccache` e é limitado a 1 GB. Sem o `ccache`,
 ## Completar com TAB
 
 `scripts/completion/` tem completação para bash e fish: `make <TAB>` lista os alvos,
-`make test <TAB>` (e `waves`, `coverage`, `debug`) os testbenches, `make lint <TAB>` (e
-`synth`, `schematic`) os módulos do RTL, `make fpga <TAB>` os designs e `make formal <TAB>`
-as provas formais. Dentro de um clone do template os nomes vêm direto de `rtl/`, `tb/`,
+`make test <TAB>` (e `waves`, `coverage`, `debug`, `mutation`, `xcelium`) os testbenches,
+`make lint <TAB>` (e `synth`, `schematic`, `rename`) os módulos do RTL, `make fpga <TAB>`
+os designs e `make formal <TAB>` as provas formais. Dentro de um clone do template os nomes vêm direto de `rtl/`, `tb/`,
 `formal/` e `fpga/` (com as subpastas); em qualquer outro lugar o `make` mantém a completação de sempre. Nada é
 instalado: basta uma linha na configuração do seu shell.
 

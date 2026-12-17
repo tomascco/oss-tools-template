@@ -89,6 +89,11 @@ VIVADO ?= $(or $(shell command -v vivado 2>/dev/null),$(lastword $(sort $(wildca
     /opt/Xilinx/Vivado/*/bin/vivado /opt/Xilinx/*/Vivado/bin/vivado \
     /tools/installs/Xilinx/Vivado/*/bin/vivado))))
 
+# Xcelium (Cadence): só o `make xcelium` usa, como segundo simulador. Não vem
+# da OSS CAD Suite e não está no CI; o xrun precisa estar no PATH. Para outro:
+#   make xcelium counter XRUN=/caminho/para/xrun
+XRUN ?= xrun
+
 # ---------------------------------------------------------------------------
 # Descoberta de arquivos
 # ---------------------------------------------------------------------------
@@ -122,6 +127,12 @@ PKG_SRCS := $(call find_sv,rtl/pkg,*.sv)
 MOD_SRCS := $(call find_sv,rtl,*.sv,-not -path 'rtl/pkg/*')
 RTL_SRCS := $(PKG_SRCS) $(MOD_SRCS)
 $(call check_unique,$(PKG_SRCS) $(MOD_SRCS))
+
+# Modelos em Verilog puro (.v) em rtl/, como os de células de memória que vêm
+# de bibliotecas de ASIC. Só o `make xcelium` os lê: eles usam
+# construções de simulação (bufif1, `celldefine) que ficam fora das regras do
+# RTL e do fluxo Verilator/Yosys.
+V_SRCS := $(call declares,$(sort $(shell find rtl -name '*.v' 2>/dev/null)))
 
 # O top de cada arquivo tem o mesmo nome do arquivo.
 RTL_MODS := $(basename $(notdir $(MOD_SRCS)))
@@ -170,9 +181,12 @@ $(call check_unique,$(FPGA_TOPS) $(FPGA_COMMON_SRCS))
 #   make schematic counter       esquemático do RTL no navegador
 #   make debug counter           tudo de uma vez (veja o alvo debug)
 #   make formal counter          prova formal de formal/counter_formal.sv
+#   make mutation counter        mede o testbench de counter com mutantes (MCY)
 #   make new logica/meu_modulo   cria rtl/logica/meu_modulo.sv e o testbench
-# Para new, os nomes são caminhos dentro de rtl/ (veja o alvo new).
-VERBS := test waves coverage debug lint synth schematic formal fpga new
+#   make rename antigo novo      renomeia o módulo, o testbench e as referências
+# Para new e rename, os nomes são caminhos dentro de rtl/ (veja os alvos).
+# Para rename, a ordem importa: primeiro o antigo, depois o novo.
+VERBS := test xcelium waves coverage debug lint synth schematic formal mutation fpga new rename
 TARGETS := help setup tools tools-prune selfcheck clean $(VERBS) \
     $(addsuffix -%,$(VERBS) check)
 
@@ -267,6 +281,13 @@ PLUSARGS ?=
 #   DEPTH=40 make formal counter
 DEPTH ?= 20
 
+# Teste de mutação (make mutation): quantos mutantes criar e quantos segundos
+# cada simulação pode levar antes de contar como reprovada (um mutante pode
+# prender o testbench num laço).
+#   MUTANTS=300 make mutation counter
+MUTANTS ?= 100
+MUTATION_TIMEOUT ?= 60
+
 # Mensagem de falha do testbench de $(2), com o comando `make $(1) $(2)` que
 # reproduz a mesma rodada (mesma seed e plusargs).
 fail_msg = $(2): FALHOU com a seed $(SEED). Para reproduzir: SEED=$(SEED)$(if $(PLUSARGS), PLUSARGS='$(PLUSARGS)') make $(1) $(2)
@@ -305,6 +326,24 @@ define check_tb
 	fi
 endef
 
+# Põe a onda $(1), que o simulador acabou de gravar, no lugar de $(2), a que o
+# visualizador abre. Sem $(1) (a simulação não gravou nada), apaga $(2), para
+# nunca abrir as ondas de uma rodada anterior.
+#
+# Por que não gravar direto em $(2): o simulador escreve o arquivo aos pedaços
+# durante a rodada, e o Surfer aberto nele vê cada pedaço como uma mudança. Com
+# o recarregamento automático (autoreload_files = "Always"), eram dezenas de
+# recargas ao mesmo tempo, de um arquivo pela metade, que atropelavam umas às
+# outras ("Did we just parse the body twice?"); sem ele, a pergunta "Reload?"
+# aparece antes de a simulação acabar. Gravando em $(1) e copiando no fim, o
+# Surfer vê o arquivo mudar uma ou duas vezes, já completo.
+#
+# Copia (cp) em vez de renomear (mv) de propósito: testado com o Surfer da
+# OSS CAD Suite, ele não percebe um arquivo novo renomeado por cima do aberto.
+define publish_wave
+	@if [ -f $(1) ]; then cp $(1) $(2) && rm $(1); else rm -f $(2); fi
+endef
+
 # Abre a onda $(1) no $(VIEWER), em segundo plano, para o make voltar na hora.
 # A saída do visualizador vai para $(2). Sem display (ssh, CI) só avisa. Com
 # $(3) não vazio, a falta do arquivo não é avisada (o `make formal` só tem
@@ -312,7 +351,9 @@ endef
 #
 # Se o $(VIEWER) já está aberto com esse arquivo, não abre outro: o Surfer
 # percebe que o arquivo mudou e pergunta se recarrega ("File on disk has
-# changed. Reload?"); no GTKWave, é File > Reload Waveform. Para achar a
+# changed. Reload?"), ou recarrega sozinho com autoreload_files = "Always" no
+# .surfer/config.toml (veja o publish_wave); no GTKWave, é File > Reload
+# Waveform. Para achar a
 # janela aberta, o arquivo é passado com caminho absoluto, e procuramos em
 # /proc/<pid>/cmdline um processo com um argumento igual a esse caminho e
 # outro terminado no nome do visualizador. Não dá para usar `pgrep surfer`:
@@ -404,7 +445,7 @@ endef
 # Alvos
 # ---------------------------------------------------------------------------
 
-.PHONY: help setup tools tools-prune check-tools check-slang check-vivado check-ossschem lint test selfcheck synth waves coverage schematic formal debug fpga new clean
+.PHONY: help setup tools tools-prune check-tools check-slang check-vivado check-ossschem check-xcelium lint test xcelium selfcheck synth waves coverage schematic formal mutation debug fpga new rename clean
 
 help:
 	@echo "Alvos:"
@@ -414,6 +455,8 @@ help:
 	@echo "  make lint [módulo]    lint do RTL (Verilator -Wall e sv-elab)"
 	@echo "  make test             roda todos os testbenches (inclui o selfcheck)"
 	@echo "  make test <módulo>    roda um testbench, ex.: make test counter"
+	@echo "  make xcelium [módulo] roda testbenches no Xcelium (xrun no PATH), em build/<módulo>-xcelium/;"
+	@echo "                        com nome, grava .vcd e abre no Surfer, mesmo se o teste falhar"
 	@echo "  make selfcheck        confirma que um assert que falha reprova o teste"
 	@echo "  make synth [módulo]   verifica a síntese (Yosys, synth_xilinx)"
 	@echo "  make waves <módulo>   roda um testbench com ondas (build/<módulo>-waves/) e abre"
@@ -422,17 +465,21 @@ help:
 	@echo "  make schematic [módulo] esquemático do RTL (ossschem), aberto no navegador"
 	@echo "  make formal [módulo]  prova formal de formal/<módulo>_formal.sv (SymbiYosys);"
 	@echo "                        abre o contraexemplo quando falha"
+	@echo "  make mutation [módulo] mede o testbench com mutantes do RTL (MCY): quantos"
+	@echo "                        defeitos ele pega; MUTANTS=N (padrão $(MUTANTS))"
 	@echo "  make debug [módulo]   tudo: lint, synth, esquemático e uma simulação com ondas"
 	@echo "                        e cobertura (as ondas saem mesmo se o teste falhar)"
 	@echo "  make fpga [design]    bitstream de fpga/<design>_top.sv (Yosys + Vivado), com resumo"
 	@echo "  make new <caminho>    esqueleto de rtl/<caminho>.sv, tb/<caminho>_tb.sv e"
 	@echo "                        formal/<caminho>_formal.sv, ex.: make new logica/meu_modulo"
+	@echo "  make rename <módulo> <novo> renomeia rtl/, tb/, formal/ e sva/ do módulo e troca"
+	@echo "                        o nome em todo o HDL; confira com git diff"
 	@echo "  make clean            apaga build/"
 	@echo ""
 	@echo "Todos os alvos acima que recebem nomes aceitam vários: make test a b"
 	@echo "Completar com TAB no bash e no fish: veja scripts/completion/."
 	@echo ""
-	@echo "Variáveis: SEED=$(SEED_INFO) CXX=$(CXX) VIEWER=$(VIEWER) DEPTH=$(DEPTH)"
+	@echo "Variáveis: SEED=$(SEED_INFO) CXX=$(CXX) VIEWER=$(VIEWER) DEPTH=$(DEPTH) MUTANTS=$(MUTANTS)"
 	@echo "           PLUSARGS=\"+nome=valor ...\" repassa plusargs ao testbench"
 	@echo "           V=1 mostra os comandos do verilator e do yosys"
 	@echo "Placa:     $(BOARD) ($(FPGA_PART))"
@@ -488,6 +535,13 @@ check-vivado:
 	    exit 1; \
 	fi
 
+check-xcelium:
+	@if ! command -v "$(XRUN)" >/dev/null 2>&1; then \
+	    echo "ERRO: Xcelium não encontrado (só o make xcelium usa; o make test não precisa dele)."; \
+	    echo "Ponha o xrun no PATH ou indique onde está: make xcelium XRUN=/caminho/bin/xrun"; \
+	    exit 1; \
+	fi
+
 # --- lint -------------------------------------------------------------------
 
 lint: $(addprefix lint-,$(or $(MODULES),$(RTL_MODS)))
@@ -521,18 +575,118 @@ selfcheck: check-tools
 	    echo "selfcheck: ok (selfcheck_fail_tb falhou com código $$?, como esperado)"; \
 	fi
 
+# --- Xcelium ----------------------------------------------------------------
+
+# Roda o mesmo testbench do `make test` no Xcelium (xrun), como segundo
+# simulador. Fica fora do `make test` e do CI.
+#
+# O Xcelium é mais rígido que o Verilator (não aceita usar um sinal antes da
+# declaração, por exemplo), então compilar todo o rtl/ faria um erro num
+# módulo de outro exercício reprovar este. Por isso o slang (OSS CAD Suite)
+# elabora o testbench primeiro e lista só os arquivos que ele usa, em ordem de
+# dependência (pacotes antes dos módulos): --depfile-trim tira os que ninguém
+# instancia e --Mmodule deixa de fora os .svh, que entram por `include. Erros
+# do slang são ignorados aqui; quem dá o veredito é o xrun.
+#
+# As assertions de sva/ não são instanciadas por ninguém (entram por bind),
+# então são acrescentadas pelo nome: sva/<módulo>_sva.sv entra quando
+# <módulo> está na lista.
+#
+# Os modelos .v (V_SRCS) também entram na busca. Eles usam diretivas antigas
+# do Verilog-XL que o Xcelium aceita e o slang não conhece; o slang só pula
+# essas linhas.
+XCELIUM_LEGACY_DIRECTIVES := suppress_faults nosuppress_faults enable_portfaults \
+    disable_portfaults expand_vectornets noexpand_vectornets autoexpand_vectornets
+
+# -timescale vale só para os arquivos sem `timescale (o Xcelium reprova uma
+# mistura de arquivos com e sem). O .sv é lido como SystemVerilog e o .v como
+# Verilog, pela extensão. -svseed é a seed do randomize() e do $urandom.
+XRUN_FLAGS := -64bit -q -nocopyright -timescale 1ns/1ps -incdir $(CURDIR)/rtl -incdir $(CURDIR)/rtl/pkg
+
+# Com o nome na linha de comando (make xcelium counter), a simulação grava as
+# ondas em build/<módulo>-xcelium/<módulo>.vcd e abre no $(VIEWER) (Surfer),
+# como o `make waves` faz com o Verilator, também quando o teste falha (com as
+# ondas até a falha). Sem nome (todos os testbenches) não grava nada.
+# O VCD vem do mesmo scripts/tb_dump.sv do `make waves`, ligado ao testbench
+# por bind (-define TB_TOP) e acionado pelo +dumpfile. O Xcelium grava VCD com
+# $dumpvars (não grava FST), e só deixa ler os sinais com -access +r.
+#
+# O VCD só guarda bits: um enum (fsm_t state) chegaria ao Surfer como número.
+# Por isso o slang também grava o AST elaborado (--ast-json), com o tipo de
+# cada sinal, e o scripts/vcd-enums.py põe no VCD as tabelas de enum no
+# formato do GTKWave, que o Surfer mostra com os nomes (IDLE, RUN...).
+XCELIUM_WAVES := $(MODULES)
+
+xcelium: $(addprefix xcelium-,$(or $(MODULES),$(TESTS)))
+
+# O xrun roda dentro de build/<módulo>-xcelium/, onde ele grava a biblioteca
+# compilada (xcelium.d) e o log; por isso os caminhos do files.f e do .vcd são
+# absolutos. O veredito segue o do `make test`: código de saída zero e uma
+# linha PASS. O xrun grava em <módulo>.part.vcd, que só no fim vai para o
+# <módulo>.vcd (publish_wave), para o Surfer aberto não recarregar o arquivo
+# pela metade; sem onda nova, o .vcd antigo é apagado.
+xcelium-%: check-tools check-xcelium
+	$(require_tb)
+	@mkdir -p build/$*-xcelium
+	@rm -f build/$*-xcelium/deps.txt build/$*-xcelium/status build/$*-xcelium/$*.part.vcd build/$*-xcelium/ast.json
+	@echo "$*: listando os arquivos do testbench (slang)"
+	$(Q)slang -q --allow-use-before-declare --timescale 1ns/1ps \
+	    $(addprefix --ignore-directive ,$(XCELIUM_LEGACY_DIRECTIVES)) \
+	    -I rtl -I rtl/pkg -I $(dir $(call src_of,$(TB_SRCS),$*_tb.sv)) \
+	    --top $*_tb --depfile-trim --Mmodule build/$*-xcelium/deps.txt \
+	    $(if $(XCELIUM_WAVES),--ast-json build/$*-xcelium/ast.json) \
+	    $(RTL_SRCS) $(V_SRCS) $(call src_of,$(TB_SRCS),$*_tb.sv) \
+	    >build/$*-xcelium/slang.log 2>&1 || true
+	@if ! grep -q '_tb\.sv$$' build/$*-xcelium/deps.txt 2>/dev/null; then \
+	    cat build/$*-xcelium/slang.log; \
+	    echo "$*: ERRO: o slang não conseguiu listar os arquivos do testbench (log acima)."; \
+	    exit 1; \
+	fi
+	@{ cat build/$*-xcelium/deps.txt; \
+	   for f in $$(cat build/$*-xcelium/deps.txt); do \
+	       n=$$(basename $$f); n=$${n%.*}; \
+	       for s in $(SVA_SRCS); do case $$s in */$${n}_sva.sv) echo $$s ;; esac; done; \
+	   done; \
+	   $(if $(XCELIUM_WAVES),echo scripts/tb_dump.sv;) \
+	 } | sed 's|^|$(CURDIR)/|' >build/$*-xcelium/files.f
+	@echo "$*: seed $(SEED)"
+	@cd build/$*-xcelium && { \
+	    $(XRUN) $(XRUN_FLAGS) \
+	        $(if $(XCELIUM_WAVES),-access +r -define TB_TOP=$*_tb +dumpfile=$(CURDIR)/build/$*-xcelium/$*.part.vcd) \
+	        -incdir $(CURDIR)/$(dir $(call src_of,$(TB_SRCS),$*_tb.sv)) \
+	        -top $*_tb -svseed $(SEED) -l run.log -f files.f $(PLUSARGS); \
+	    echo $$? >status; }
+	@if [ "$$(cat build/$*-xcelium/status)" = 0 ] && ! grep -qx PASS build/$*-xcelium/run.log; then \
+	    echo "$(call no_pass_msg,$*)"; \
+	    echo 1 >build/$*-xcelium/status; \
+	fi
+ifneq ($(XCELIUM_WAVES),)
+	@if [ -f build/$*-xcelium/$*.part.vcd ] && [ -f build/$*-xcelium/ast.json ]; then \
+	    tabbypy3 scripts/vcd-enums.py build/$*-xcelium/ast.json \
+	        build/$*-xcelium/$*.part.vcd build/$*-xcelium/$*.part.vcd.tmp \
+	    && mv build/$*-xcelium/$*.part.vcd.tmp build/$*-xcelium/$*.part.vcd; \
+	fi
+	$(call publish_wave,build/$*-xcelium/$*.part.vcd,build/$*-xcelium/$*.vcd)
+	@if [ -f build/$*-xcelium/$*.vcd ]; then echo "ondas em build/$*-xcelium/$*.vcd"; fi
+	$(call open_viewer,build/$*-xcelium/$*.vcd,build/$*-xcelium/viewer.log)
+endif
+	$(call check_tb,build/$*-xcelium/run.log,$*,xcelium)
+	@echo "xcelium $*: ok"
+
 waves: $(addprefix waves-,$(MODULES))
 
 # Build separado do `make test` (com trace), para os dois não se recompilarem
-# um ao outro trocando as flags. As ondas ficam em build/<módulo>-waves/, e o
-# .fst antigo é apagado antes, para nunca abrir ondas de outra rodada. Como no
+# um ao outro trocando as flags. As ondas ficam em build/<módulo>-waves/: o
+# simulador grava em <módulo>.part.fst, que só no fim vai para o <módulo>.fst
+# (publish_wave); sem onda nova, o .fst antigo é apagado. Como no
 # debug, um teste que falha ainda abre o visualizador com as ondas até a
 # falha, e só depois o make sai com o erro.
 waves-%: check-tools
 	$(require_tb)
 	$(call build_tb,$*,$*-waves,$(call trace_flags,$*))
-	@rm -f build/$*-waves/$*.fst
-	$(call run_tb,build/$*-waves/$*_tb,$*,+dumpfile=build/$*-waves/$*.fst)
+	@rm -f build/$*-waves/$*.part.fst
+	$(call run_tb,build/$*-waves/$*_tb,$*,+dumpfile=build/$*-waves/$*.part.fst)
+	$(call publish_wave,build/$*-waves/$*.part.fst,build/$*-waves/$*.fst)
 	@if [ -f build/$*-waves/$*.fst ]; then echo "ondas em build/$*-waves/$*.fst"; fi
 	$(call open_viewer,build/$*-waves/$*.fst,build/$*-waves/viewer.log)
 	$(call check_tb,build/$*-waves/$*_tb,$*,waves)
@@ -591,6 +745,87 @@ formal-%: check-slang
 	    exit 1; \
 	fi
 	@echo "formal $*: ok"
+
+# --- teste de mutação -------------------------------------------------------
+
+mutation: $(addprefix mutation-,$(or $(MODULES),$(TESTS)))
+
+# Mede o testbench com o MCY: cria $(MUTANTS) cópias do RTL, cada uma com um
+# defeito pequeno, e roda tb/<módulo>_tb.sv em cada uma (scripts/mutation.mcy
+# e scripts/mutation-test.sh explicam o resto). Depende do test-%: com o RTL
+# original o testbench tem que passar, senão todo mutante "seria pego".
+#
+# Passo a passo, em build/<módulo>-mutation/:
+#   1. params.txt: os parâmetros que o testbench passa ao DUT
+#      (counter #(.WIDTH(4)) dut), lidos da elaboração do testbench pelo
+#      slang-hier. Sem eles o netlist sairia com os valores padrão, e não
+#      encaixaria na instância do testbench. O DUT é a única instância de
+#      <módulo> logo abaixo do testbench.
+#   2. dut.il: o DUT elaborado pelo Yosys com esses parâmetros, com a
+#      hierarquia (o testbench pode olhar dentro dele: dut.nram.mem). Roda da
+#      raiz do repositório, como o make synth, para o $readmemh de uma ROM achar
+#      o arquivo.
+#   3. mcy init: sorteia os mutantes (com a seed do make, para repetir).
+#   4. tasks/baseline: o netlist sem mutação nenhuma tem que passar no
+#      testbench. Se não passa, o problema é da conversão, não dos mutantes.
+#   5. mcy run: um mutante por núcleo, cada um compilando com -j 1. O ccache
+#      reaproveita o C++ do testbench, que é o mesmo em todos os mutantes.
+#      Os mutantes que passam no testbench vão para o teste de equivalência
+#      (scripts/mutation-eq.sh, BMC de DEPTH ciclos): os que não mudam nenhuma
+#      saída ficam fora da conta.
+#
+# O mcy init recusa uma pasta que já tem database/, por isso o rm -rf. As aspas
+# do VERILATOR_MAKEFLAGS saem porque o script separa as flags por espaço
+# (nenhum valor delas tem espaço).
+#
+# A rodada não reprova o make: a nota é para o autor do testbench decidir o
+# que testar. Os que escaparam, com o arquivo e a linha, ficam em
+# build/<módulo>-mutation/uncovered.txt; os equivalentes, em equivalent.txt.
+MUTATION_TB = $(call src_of,$(TB_SRCS),$*_tb.sv)
+MCY_SCRIPTS := $(TOOLS_DIR)/share/mcy/scripts
+
+mutation-%: check-slang test-%
+	@rm -rf build/$*-mutation && mkdir -p build/$*-mutation
+	@hier=$$(slang-hier --params --allow-use-before-declare --timescale 1ns/1ps -I rtl -I rtl/pkg \
+	        -I $(dir $(MUTATION_TB)) --top $*_tb $(RTL_SRCS) $(MUTATION_TB) 2>&1) || { \
+	    echo "$$hier"; echo "mutation $*: ERRO ao elaborar o testbench com o slang-hier"; exit 1; }; \
+	dut=$$(printf '%s\n' "$$hier" | grep -E '^Module="$*" Instance="$*_tb\.[^.]+"'); \
+	if [ "$$(printf '%s' "$$dut" | grep -c .)" != 1 ]; then \
+	    echo "mutation $*: ERRO: $*_tb precisa instanciar $* exatamente uma vez, logo abaixo do testbench"; \
+	    exit 1; \
+	fi; \
+	printf '%s\n' "$$dut" | sed -n 's/.*Parameters: //p' \
+	    | sed 's/, \([A-Za-z_][A-Za-z0-9_]*=\)/\n\1/g' | sed 's/^/-G /' \
+	    | tr '\n' ' ' >build/$*-mutation/params.txt
+	$(Q)yosys -q $(SLANG_LOAD) -l build/$*-mutation/elab.log \
+	    -p "read_slang -DSYNTHESIS --best-effort-hierarchy -I rtl -I rtl/pkg --top $* $$(cat build/$*-mutation/params.txt) $(RTL_SRCS); prep -top $*; write_rtlil build/$*-mutation/dut.il"
+	@sed -e 's|@SIZE@|$(MUTANTS)|' -e 's|@SEED@|$(SEED)|' \
+	    -e 's|@DESIGN@|$(CURDIR)/build/$*-mutation/dut.il|' \
+	    -e 's|@TEST_SCRIPT@|$(CURDIR)/scripts/mutation-test.sh|' \
+	    -e 's|@EQ_SCRIPT@|$(CURDIR)/scripts/mutation-eq.sh|' \
+	    scripts/mutation.mcy >build/$*-mutation/config.mcy
+	@echo "mutation $*: $(MUTANTS) mutantes com a seed $(SEED), parâmetros do DUT: $$(cat build/$*-mutation/params.txt | sed 's/-G //g')"
+	$(Q)cd build/$*-mutation && \
+	    export MUT_REPO=$(CURDIR) MUT_TOP=$* MUT_TIMEOUT=$(MUTATION_TIMEOUT) \
+	        MUT_DESIGN=$(CURDIR)/build/$*-mutation/dut.il MUT_DEPTH=$(DEPTH) \
+	        MUT_SRCS='$(abspath $(filter-out $(call src_of,$(MOD_SRCS),$*.sv),$(RTL_SRCS)) $(MUTATION_TB))' \
+	        MUT_VERILATOR='$(subst -j 0,-j 1,$(VERILATOR_TB_FLAGS)) $(subst ",,$(VERILATOR_MAKEFLAGS)) -I$(abspath $(dir $(MUTATION_TB))) -I$(CURDIR)/rtl -I$(CURDIR)/rtl/pkg' \
+	        MUT_SIM_ARGS='$(SIM_ARGS)' && \
+	    if ! mcy init >mcy.log 2>&1; then \
+	        tail -n 30 mcy.log; echo "mutation $*: ERRO no mcy init (log em build/$*-mutation/mcy.log)"; exit 1; \
+	    fi && \
+	    mkdir -p tasks/baseline && : >tasks/baseline/input.txt && \
+	    (cd tasks/baseline && SCRIPTS=$(MCY_SCRIPTS) bash $(CURDIR)/scripts/mutation-test.sh >logfile.txt) && \
+	    if ! grep -qx '1 PASS' tasks/baseline/output.txt; then \
+	        tail -n 30 tasks/baseline/logfile.txt tasks/baseline/sim.log 2>/dev/null; \
+	        echo "mutation $*: ERRO: o testbench não passa com o netlist sem mutação (veja build/$*-mutation/tasks/baseline/)"; \
+	        exit 1; \
+	    fi && \
+	    echo "mutation $*: netlist sem mutação passa no testbench; rodando os mutantes (log em build/$*-mutation/mcy.log)" && \
+	    if ! mcy run -j $$(nproc) >>mcy.log 2>&1; then \
+	        tail -n 30 mcy.log; echo "mutation $*: ERRO no mcy run (log em build/$*-mutation/mcy.log)"; exit 1; \
+	    fi && \
+	    bash $(CURDIR)/scripts/mutation-summary.sh $*
 
 # --- síntese ----------------------------------------------------------------
 
@@ -651,11 +886,11 @@ debug-%: check-tools check-ossschem \
     $$(addsuffix -$$*,$$(if $$(filter $$*,$$(RTL_MODS)),lint synth schematic))
 	$(require_tb)
 	$(call build_tb,$*,$*-debug,$(call trace_flags,$*) --coverage-user)
-	@rm -f $(addprefix build/$*-debug/,$*.fst coverage.dat report.txt status run.log)
+	@rm -f $(addprefix build/$*-debug/,$*.part.fst coverage.dat report.txt status run.log)
 	@echo "$*: seed $(SEED)"
 	@# Como no run_tb: saída na tela e em run.log, e terminar sem PASS também
 	@# reprova (status 1), mesmo com código de saída zero.
-	@{ build/$*-debug/$*_tb $(SIM_ARGS) +dumpfile=build/$*-debug/$*.fst \
+	@{ build/$*-debug/$*_tb $(SIM_ARGS) +dumpfile=build/$*-debug/$*.part.fst \
 	    +verilator+coverage+file+build/$*-debug/coverage.dat; \
 	    echo $$? >build/$*-debug/status; } 2>&1 | tee build/$*-debug/run.log
 	@if [ "$$(cat build/$*-debug/status)" = 0 ] && ! grep -qx PASS build/$*-debug/run.log; then \
@@ -673,6 +908,7 @@ debug-%: check-tools check-ossschem \
 	    awk 'NR == 1 || split($$1, part, ".") <= 2' build/$*-debug/report.txt; \
 	    echo "relatório em build/$*-debug/report.txt"; \
 	fi
+	$(call publish_wave,build/$*-debug/$*.part.fst,build/$*-debug/$*.fst)
 	@if [ -f build/$*-debug/$*.fst ]; then \
 	    echo "ondas em build/$*-debug/$*.fst"; \
 	fi
@@ -721,6 +957,14 @@ fpga-%: check-slang check-vivado
 # O prefixo rtl/ e a extensão .sv são opcionais. Nunca sobrescreve um arquivo.
 new:
 	@bash scripts/new-module.sh $(MODULES)
+
+# Renomeia um módulo (scripts/rename-module.sh):
+#   make rename ram_ctrl ram_controller
+#   make rename ram_ctrl memoria/ram_controller   (muda também de pasta)
+# move rtl/, tb/, formal/ e sva/ do módulo e troca o nome, como palavra
+# inteira, em todo o HDL. A troca é textual: confira com git diff. Recusa um nome novo que já existe no HDL.
+rename:
+	@bash scripts/rename-module.sh $(MODULES)
 
 clean:
 	rm -rf build

@@ -72,10 +72,14 @@ Detalhes, como usar outro compilador ou instalar sem acesso ao GitHub, estão em
 | `make schematic <módulo>` | esquemático interativo do RTL ([ossschem](https://github.com/markusdd/ossschem)) em `build/<módulo>-schematic/index.html`, aberto no navegador; sem nome, gera de todos sem abrir |
 | `make formal <módulo>` | prova formal das propriedades de `formal/<módulo>_formal.sv` com o SymbiYosys (`prove` por k-indução e `cover`), em `build/<módulo>-formal/`; quando falha, abre o contraexemplo no Surfer; sem nome, roda todos sem abrir |
 | `DEPTH=40 make formal <módulo>` | profundidade da prova e do cover, em ciclos (padrão 20) |
+| `make mutation <módulo>` | mede o testbench: cria cópias do RTL com um defeito pequeno cada ([MCY](https://github.com/YosysHQ/mcy)) e conta quantas ele reprova; os defeitos que escaparam ficam em `build/<módulo>-mutation/uncovered.txt`, com arquivo e linha |
+| `MUTANTS=300 make mutation <módulo>` | quantos mutantes criar (padrão 100) |
+| `make xcelium <módulo>` | roda o testbench no Xcelium, como segundo simulador, grava `build/<módulo>-xcelium/<módulo>.vcd` e abre no Surfer; sem nome, roda todos sem ondas (opcional: precisa do `xrun` no `PATH`) |
 | `make debug <módulo>` | tudo de uma vez: `lint`, `synth`, `schematic` e **uma** simulação com ondas e cobertura (`build/<módulo>-debug/`); se o teste falhar, as ondas até a falha são gravadas e abertas mesmo assim; abre o Surfer e o esquemático |
 | `make fpga` | gera o bitstream de todos os designs em `fpga/` e mostra um resumo (clock máximo, utilização) |
 | `make fpga <design>` | gera um design, por exemplo `make fpga blink` (top `fpga/blink_top.sv`) |
 | `make new <caminho>` | esqueleto de `rtl/<caminho>.sv`, `tb/<caminho>_tb.sv` e `formal/<caminho>_formal.sv` (`make new logica/meu_modulo`): módulo vazio, testbench com o DUT instanciado (`.*`) e `PASS`, e formal com o `bind` (o `make formal` reprova até ter alguma assertion); nunca sobrescreve |
+| `make rename <módulo> <novo>` | renomeia o módulo: move `rtl/`, `tb/`, `formal/` e `sva/` dele (`make rename ram_ctrl memoria/ram_controller` muda também de pasta) e troca o nome, como palavra inteira, em todo o HDL; a troca é textual, então confira com `git diff`; recusa um nome novo que já aparece no HDL |
 | `make clean` | apaga `build/` |
 | `SEED=N make test` | fixa a seed dos testes aleatórios (padrão: sorteada a cada `make` e impressa) |
 | `PLUSARGS="+n=50" make test <módulo>` | repassa plusargs ao testbench (lidos com `$value$plusargs`) |
@@ -86,8 +90,8 @@ Os alvos acham sozinhos os módulos em `rtl/`, as assertions em `sva/` e `formal
 `module` ou `package` são ignorados; assim que um deles ganha uma assinatura, entra no
 lint, na síntese e nos testes sem nenhuma mudança no Makefile.
 
-`lint`, `test`, `synth`, `waves`, `coverage`, `schematic`, `formal`, `debug` e `fpga` aceitam
-vários nomes de uma vez (`make test counter outro`). Para completar nomes com TAB no bash
+`lint`, `test`, `synth`, `waves`, `coverage`, `schematic`, `formal`, `mutation`, `xcelium`,
+`debug` e `fpga` aceitam vários nomes de uma vez (`make test counter outro`). Para completar nomes com TAB no bash
 e no fish, veja [docs/environment.md](docs/environment.md#completar-com-tab).
 
 `make test` é o caminho rápido (é o que o CI roda): sem ondas nem cobertura. Os
@@ -144,7 +148,10 @@ pode aparecer em duas pastas (o Makefile para com um erro dizendo onde estão).
    verificação formal, apague-o.
 6. `make lint <módulo>`, `make test <módulo>`, `make waves <módulo>` e
    `make synth <módulo>`, ou tudo de uma vez com `make debug <módulo>`.
-7. Para rodar na placa, crie `fpga/<design>_top.sv`, que instancia o módulo e usa os
+7. Opcional: `make mutation <módulo>` mostra o que o testbench ainda deixa passar. Cada
+   linha de `build/<módulo>-mutation/uncovered.txt` é um defeito no RTL que nenhum
+   `assert` percebeu.
+8. Para rodar na placa, crie `fpga/<design>_top.sv`, que instancia o módulo e usa os
    nomes de porta do [fpga/nexys-a7.xdc](fpga/nexys-a7.xdc) (`clk`, `sw[15:0]`,
    `led[15:0]`, `btnc`, `seg[6:0]`, `an[7:0]`...). Exemplo:
    [fpga/blink_top.sv](fpga/blink_top.sv). Depois, `make fpga <design>`.

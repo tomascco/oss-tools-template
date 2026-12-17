@@ -23,9 +23,21 @@ de `g++`, `make` e `perl` (o executável `verilator` é um script Perl).
 - **ossschem** (versão no `tools.lock`, também instalado pelo `make tools` em `.tools/`):
   esquemático interativo do RTL a partir do `verilator --json-only`, para o
   `make schematic` e o `make debug`. Traz o próprio Node.
+- **MCY** (vem com a OSS CAD Suite), só no `make mutation`: gera mutantes do RTL com o
+  Yosys, roda o testbench do Verilator em cada um (`scripts/mutation.mcy`,
+  `scripts/mutation-test.sh`) e verifica com o SymbiYosys se os que escaparam são
+  equivalentes (`scripts/mutation-eq.sh`). A seção `[logic]` do `.mcy` é Python por
+  exigência do MCY; não é teste e se limita a traduzir os vereditos em etiqueta.
 - **Vivado**, só no `make fpga`: recebe o netlist EDIF do Yosys e faz place & route e
   bitstream em modo batch (`scripts/vivado-impl.tcl`). Não é instalado pelo `make tools`
   e não está no CI. A síntese continua sendo do Yosys.
+- **Xcelium** (Cadence), só no `make xcelium`, como segundo simulador: o `xrun` precisa
+  estar no PATH (ou `XRUN=<caminho>`). Não é instalado pelo `make tools` e não está no CI.
+  Os modelos em Verilog puro (`rtl/**/*.v`, como os de memória das bibliotecas de ASIC) só
+  entram aqui. O VCD do Xcelium não tem os nomes dos enums; o `scripts/vcd-enums.py`
+  (Python da OSS CAD Suite, `tabbypy3`, porque precisa ler o `--ast-json` do slang; não é
+  teste) põe no VCD as tabelas de enum no formato do GTKWave, que o Surfer mostra com os
+  nomes.
 - **Não use cocotb nem Python** nos testes. Os testbenches são escritos em SystemVerilog.
 
 ## Regras do RTL (`rtl/`)
@@ -87,8 +99,15 @@ de `g++`, `make` e `perl` (o executável `verilator` é um script Perl).
 - `make lint`: lint de todo o RTL (Verilator `-Wall` e elaboração com sv-elab).
 - `make test`: roda todos os testbenches (sem ondas nem cobertura).
 - `make test <módulo>`: roda um testbench (`lint`, `synth`, `waves`, `coverage`,
-  `schematic`, `formal`, `debug` e `fpga` também aceitam nomes; vários são
-  permitidos).
+  `schematic`, `formal`, `mutation`, `xcelium`, `debug` e `fpga` também aceitam nomes;
+  vários são permitidos).
+- `make xcelium [módulo]`: roda os testbenches no Xcelium (`xrun`), em
+  `build/<módulo>-xcelium/`, com o mesmo veredito do `make test` (código de saída e linha
+  `PASS`) e a seed em `-svseed`. O `slang` lista antes só os arquivos que o testbench usa,
+  para um erro num módulo de outro projeto não reprovar este. Com nome, grava
+  `build/<módulo>-xcelium/<módulo>.vcd` (pelo `scripts/tb_dump.sv`) e abre no `$(VIEWER)`
+  (Surfer), também quando o teste falha, como o `make waves`. Fica fora do `make test`
+  e do CI.
 - `make synth`: verifica a síntese com o Yosys.
 - `make waves <módulo>`: roda o testbench com trace, grava
   `build/<módulo>-waves/<módulo>.fst` e abre no Surfer, também quando o teste falha (com
@@ -116,8 +135,23 @@ de `g++`, `make` e `perl` (o executável `verilator` é um script Perl).
   `rtl/` e `.sv` são opcionais). O módulo vem só com um comentário a preencher e
   `module`/`endmodule`; o testbench já instancia o DUT com `.*` e termina com `PASS`; o
   formal já tem o `bind`. Nunca sobrescreve.
+- `make rename <módulo> <novo>`: renomeia o módulo (`scripts/rename-module.sh`). Move
+  `rtl/`, `tb/`, `formal/` e `sva/` dele (com `<pasta>/<novo>`, muda também de pasta) e
+  troca `<módulo>`, `<módulo>_tb`, `<módulo>_formal` e `<módulo>_sva`, como palavra inteira,
+  em todo o HDL. A troca é textual: confira com `git diff`. Recusa um nome novo que já
+  aparece no HDL.
 - `make formal` reprova um design sem nenhuma assertion ("nada foi provado"), para o
   esqueleto vazio não passar como prova.
+- `make mutation [módulo]`: mede o testbench com o MCY. Cria `MUTANTS` cópias do DUT
+  (padrão 100), cada uma com um defeito pequeno, roda `tb/<módulo>_tb.sv` em cada uma e
+  conta quantas ele reprova, em `build/<módulo>-mutation/`. Os que escaparam, com
+  `arquivo:linha`, ficam em `uncovered.txt`. O DUT é elaborado com os parâmetros que o
+  testbench passa a ele (lidos pelo `slang-hier`). Antes dos mutantes, o netlist sem
+  mutação precisa passar no testbench (baseline). Cada mutante que escapa passa por um
+  teste de equivalência (SymbiYosys, BMC de `DEPTH` ciclos, `scripts/mutation-eq.sh`):
+  os que não mudam nenhuma saída vão para `equivalent.txt` e ficam fora da conta. A
+  rodada não reprova o make. Fica fora do `make test` e do CI. `MUTATION_TIMEOUT=N` muda
+  o limite por simulação e por prova (padrão 60 s).
 - `scripts/completion/`: completar com TAB no bash e no fish (veja `docs/environment.md`).
 - `SEED=N make test`: fixa a seed (sem `SEED`, cada `make` sorteia uma e a imprime).
 - `PLUSARGS="+nome=valor" make test <módulo>`: repassa plusargs ao testbench (lidos com

@@ -1,0 +1,59 @@
+# Modelo do arquivo de configuração do MCY (Mutation Cover with Yosys) que o
+# `make mutation <módulo>` gera em build/<módulo>-mutation/config.mcy, trocando
+# os @NOMES@ pelos valores.
+#
+# O MCY mede a qualidade do testbench, não do RTL: ele cria SIZE cópias do
+# design, cada uma com um defeito pequeno (um bit invertido, um fio trocado,
+# uma constante no lugar de um sinal), e roda o testbench que já existe em
+# cada uma. Um testbench bom reprova o mutante.
+#
+# Etiquetas:
+#   COVERED    o testbench reprovou o mutante.
+#   UNCOVERED  o testbench passou, e o teste de equivalência achou entradas
+#              em que alguma saída muda: uma lacuna de verdade do testbench.
+#   EQUIV      o testbench passou, mas nenhuma saída muda (em DEPTH ciclos):
+#              nenhum testbench pegaria esse mutante. Fica fora da conta.
+#   INVALID    o Yosys não conseguiu montar o mutante. Fica fora da conta.
+#
+# O MCY não aceita linha em branco antes da primeira seção (só comentários).
+[options]
+size @SIZE@
+seed @SEED@
+tags COVERED UNCOVERED EQUIV INVALID
+
+# O design já vem elaborado pelo Makefile (dut.il), com os parâmetros que o
+# testbench passa ao DUT. Assim os caminhos relativos do RTL (o $readmemh de
+# uma ROM) valem a partir da raiz do repositório, como no make test.
+[script]
+read_rtlil @DESIGN@
+
+# Esta seção é Python (é a linguagem de configuração do MCY), mas não é teste:
+# só traduz os vereditos em etiqueta. O result("eq") só é pedido quando o
+# testbench passou, então o teste formal, mais caro, só roda nesses mutantes.
+[logic]
+r = result("sim")
+if r == "SKIP":
+    tag("INVALID")
+elif r == "FAIL":
+    tag("COVERED")
+elif result("eq") == "PASS":
+    tag("EQUIV")
+else:
+    tag("UNCOVERED")
+
+# O resumo sai do scripts/mutation-summary.sh, que tira da conta o mutante
+# "-mode none" (o MCY sempre inclui o design original como mutante 1, e ele
+# passa no testbench por definição). O MCY exige a seção mesmo assim.
+[report]
+pass
+
+# Roda o testbench no mutante (scripts/mutation-test.sh).
+[test sim]
+expect PASS FAIL SKIP
+run bash @TEST_SCRIPT@
+
+# Procura entradas em que o mutante difere do original (scripts/mutation-eq.sh).
+# PASS quer dizer equivalente.
+[test eq]
+expect PASS FAIL SKIP
+run bash @EQ_SCRIPT@
