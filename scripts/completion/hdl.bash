@@ -29,13 +29,15 @@ _hdl_make() {
 
     # O último verbo da linha decide o que vem depois.
     local word verb=
+    local after=0
     for word in "${COMP_WORDS[@]:1:COMP_CWORD-1}"; do
-        case $word in test | waves | coverage | debug | lint | synth | schematic | formal | fpga | new) verb=$word ;; esac
+        case $word in test | xcelium | waves | coverage | debug | lint | synth | schematic | formal | mutation | fpga | new | rename) verb=$word after=-1 ;; esac
+        after=$((after + 1))
     done
 
     local candidates f
     case $verb in
-    test | waves | coverage | debug)
+    test | xcelium | waves | coverage | debug | mutation)
         # Como no Makefile: tb/ e suas subpastas; o nome é o do arquivo.
         for f in $(_hdl_declared $(find tb -name '*_tb.sv' 2>/dev/null)); do
             f=${f##*/}
@@ -63,6 +65,21 @@ _hdl_make() {
             candidates+=" ${f%_top.sv}"
         done
         ;;
+    rename)
+        # Primeiro o módulo antigo (como no lint); depois o nome novo, que pode
+        # vir com uma pasta de rtl/ na frente (como no new).
+        if [[ $after -eq 0 ]]; then
+            for f in $(_hdl_declared $(find rtl -name '*.sv' -not -path 'rtl/pkg/*' 2>/dev/null)); do
+                f=${f##*/}
+                candidates+=" ${f%.sv}"
+            done
+        elif [[ $after -eq 1 ]]; then
+            for f in $(find rtl -mindepth 1 -type d -not -path 'rtl/pkg*' 2>/dev/null); do
+                candidates+=" ${f#rtl/}/"
+            done
+            compopt -o nospace 2>/dev/null
+        fi
+        ;;
     new)
         # Caminho dentro de rtl/: sugere as pastas que já existem, sem espaço
         # depois, para o nome do arquivo vir em seguida.
@@ -73,7 +90,7 @@ _hdl_make() {
         ;;
     *)
         # Manter em sincronia com o `make help`.
-        candidates="help setup tools tools-prune lint test selfcheck synth waves coverage schematic formal debug fpga new clean"
+        candidates="help setup tools tools-prune lint test xcelium selfcheck synth waves coverage schematic formal mutation debug fpga new rename clean"
         ;;
     esac
 
