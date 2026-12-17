@@ -193,7 +193,7 @@ module counter_tb;
 
         $display("[parte 3] cobertura total: %0.1f%%", cg.get_coverage());
 
-        // Cobertura de cada coverpoint separadamente. O Verilator 5.053 ainda
+        // Cobertura de cada coverpoint separadamente. O Verilator 5.055 ainda
         // não aceita get_coverage() num coverpoint ("Unsupported: Member call
         // on object"), só no covergroup inteiro. Desativado até aceitar; para
         // experimentar (no xsim, por exemplo), defina COVERPOINT_REPORT.

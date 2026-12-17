@@ -46,8 +46,8 @@ precisa de nada a mais. Sem acesso ao GitHub, use
 - Para remover tudo, apague `.tools/`. Um `git clean -fdx` também apaga, e o próximo
   `make tools` baixa uns 700 MB de novo.
 
-Fixada hoje: **2026-10-20**, com Verilator 5.053 (devel, depois do 5.052),
-Yosys 0.70+176 e z3 4.15.5. O frontend **sv-elab** (`read_slang`) vem **embutido** no
+Fixada hoje: **2026-12-14**, com Verilator 5.055 (devel, depois do 5.054),
+Yosys 0.71+245 e z3 4.15.5. O frontend **sv-elab** (`read_slang`) vem **embutido** no
 Yosys, então o Makefile não precisa de `-m slang`. O Makefile detecta os dois casos
 (embutido ou plugin) e falha com uma mensagem clara se o `read_slang` faltar.
 Ele nunca cai para `read_verilog -sv`. Para fixar outra versão, veja
@@ -68,7 +68,7 @@ Para o ossschem é igual: troque `OSSSCHEM_VERSION` e `OSSSCHEM_SHA256` (do
 e rode `make tools`. O ossschem lê a saída `--json-only` do Verilator, cujo formato muda
 entre versões, então ao trocar o Verilator ou o ossschem confira se o `make schematic`
 continua funcionando. Fixado hoje: **0.9.0**, testado pelo autor com o Verilator 5.046 e
-5.050; aqui gera os esquemáticos com o 5.053 sem erro.
+5.050; aqui gera os esquemáticos com o 5.055 sem erro.
 
 ## Esquemático
 
@@ -188,10 +188,10 @@ testbenches de outro.
 
 ## Limitações do Verilator
 
-Encontradas até agora com o Verilator 5.053:
+Conferidas com o Verilator 5.055:
 
-- **`get_coverage()` por coverpoint não é suportado** ("Unsupported: Member call on
-  object"). Só funciona o `get_coverage()` do covergroup inteiro. O relatório por
+- **`get_coverage()` por coverpoint não é suportado** ("Unsupported: 'get_coverage'
+  of coverpoint or cross"). Só funciona o `get_coverage()` do covergroup inteiro. O relatório por
   coverpoint fica desativado atrás de `` `define COVERPOINT_REPORT `` no testbench.
 - Mesmo sem `-Wall`, alguns avisos do Verilator são erros. Por exemplo, usar o valor de
   retorno do `randomize()` (um `int`) direto como condição dá `WIDTHTRUNC`: escreva
